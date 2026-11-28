@@ -1,0 +1,91 @@
+name: Build OBS Liquid Glass icon
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Unpack the builder kit uploaded to this repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find . -maxdepth 1 -name 'OBS-Liquid-Glass-Builder-Kit.zip' -print -quit)"
+          test -n "$ZIP_FILE"
+          mkdir -p "$RUNNER_TEMP/kit"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/kit"
+          KIT="$RUNNER_TEMP/kit/obs-liquid-glass-kit"
+          cp -R "$KIT/OBSIconBuilder.xcodeproj" ./OBSIconBuilder.xcodeproj
+          cp "$KIT/App.swift" ./App.swift
+          mkdir -p scripts
+          cp "$KIT/scripts/"*.sh ./scripts/
+
+      - name: Download the exact OBS pull-request icon source
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            "https://github.com/maxhu08/obs-studio/archive/368a15c2d0812f04e0b744277f332656afca9d97.tar.gz" \
+            --output "$RUNNER_TEMP/obs-pr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/obs-pr"
+          tar -xzf "$RUNNER_TEMP/obs-pr.tar.gz" -C "$RUNNER_TEMP/obs-pr" --strip-components=1
+          cp -R "$RUNNER_TEMP/obs-pr/frontend/cmake/macos/AppIcon.icon" ./AppIcon.icon
+          cp "$RUNNER_TEMP/obs-pr/frontend/cmake/macos/entitlements.plist" ./obs-entitlements.plist
+          test -s AppIcon.icon/icon.json
+          echo "Using OBS PR commit 368a15c2d0812f04e0b744277f332656afca9d97"
+
+      - name: Build the Icon Composer asset with Apple's Xcode 27 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild \
+            -project OBSIconBuilder.xcodeproj \
+            -target OBSIconBuilder \
+            -configuration Release \
+            -sdk macosx \
+            -derivedDataPath "$RUNNER_TEMP/OBSIconDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package the native icon and installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILT_APP="$RUNNER_TEMP/OBSIconDerivedData/Build/Products/Release/OBSIconBuilder.app"
+          RESOURCES="$BUILT_APP/Contents/Resources"
+          test -s "$RESOURCES/Assets.car"
+          ICON_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BUILT_APP/Contents/Info.plist")
+          test "$ICON_NAME" = "AppIcon"
+          mkdir -p dist
+          cp "$RESOURCES/Assets.car" dist/Assets.car
+          find "$RESOURCES" -maxdepth 1 -type f \( -iname 'AppIcon.icns' -o -iname 'AppIcon.png' \) -exec cp {} dist/ \;
+          cp obs-entitlements.plist dist/obs-entitlements.plist
+          cp scripts/install-obs-liquid-glass.sh dist/install-obs-liquid-glass.sh
+          cp scripts/restore-obs-original.sh dist/restore-obs-original.sh
+          chmod +x dist/*.sh
+          {
+            echo "OBS Liquid Glass icon assets"
+            echo "Source: OBS Studio PR #14022"
+            echo "Commit: 368a15c2d0812f04e0b744277f332656afca9d97"
+            echo "Built with: $(xcodebuild -version | tr '\n' ' ')"
+            echo "Icon name: $ICON_NAME"
+            echo "Asset: Assets.car"
+          } > dist/BUILD-INFO.txt
+          ls -lh dist
+
+      - name: Upload compiled icon package
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-liquid-glass-icon
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
