@@ -47,9 +47,10 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -version
+          xcodebuild -list -project OBSIconBuilder.xcodeproj
           xcodebuild \
             -project OBSIconBuilder.xcodeproj \
-            -target OBSIconBuilder \
+            -scheme OBSIconBuilder \
             -configuration Release \
             -sdk macosx \
             -derivedDataPath "$RUNNER_TEMP/OBSIconDerivedData" \
